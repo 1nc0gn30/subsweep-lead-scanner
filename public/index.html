@@ -472,8 +472,10 @@
 
     .header-actions {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 10px;
+      max-width: 100%;
     }
 
     .demo-select {
@@ -486,6 +488,19 @@
       color: var(--md-sys-color-on-surface);
       outline: none;
       cursor: pointer;
+      max-width: 100%;
+      min-width: 0;
+    }
+
+    @media (max-width: 640px) {
+      .header-actions {
+        width: 100%;
+        justify-content: flex-start;
+      }
+      .demo-select {
+        flex: 1 1 180px;
+        width: 100%;
+      }
     }
 
     .demo-select:hover {
