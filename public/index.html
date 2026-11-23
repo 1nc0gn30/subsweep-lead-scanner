@@ -35,7 +35,7 @@
     "@context": "https://schema.org",
     "@graph": [
       {
-        "@type": "WebApplication",
+        "@type": ["WebApplication", "SoftwareApplication"],
         "name": "SubSweep Recon Studio",
         "url": "https://subsweep.nullai.tech",
         "applicationCategory": "SecurityApplication",
@@ -400,7 +400,7 @@
       gap: 8px;
     }
 
-    .brand-title span.badge-pro {
+    .brand-title span.badge-version {
       font-size: 11px;
       font-weight: 600;
       text-transform: uppercase;
@@ -1220,7 +1220,7 @@
         </div>
         <div class="brand-title">
           SubSweep
-          <span class="badge-pro">v2.5.0</span>
+          <span class="badge-version">v2.5.0</span>
         </div>
       </a>
 
@@ -1242,9 +1242,9 @@
 
       <!-- Quick Preset Selector & Actions -->
       <div class="header-actions">
-        <div class="badge-status" id="pro-badge" style="display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: var(--md-shape-corner-full); background: rgba(16,185,129,0.15); border: 1px solid rgba(16,185,129,0.4); font-size: 11px; font-weight: 800; color: #10B981;">
+        <div class="badge-status" id="open-access-badge" style="display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: var(--md-shape-corner-full); background: rgba(16,185,129,0.15); border: 1px solid rgba(16,185,129,0.4); font-size: 11px; font-weight: 800; color: #10B981;">
           <span style="width: 7px; height: 7px; border-radius: 50%; background: #10B981; display: inline-block;"></span>
-          <span id="licenseBadge">✦ 100% UNLOCKED</span>
+          <span id="openAccessBadge">✦ 100% UNLOCKED</span>
         </div>
         <button id="themeToggleBtn" type="button" class="btn-action-sm" onclick="toggleTheme()" style="cursor: pointer;">
           ☀️ Light Mode
@@ -1801,11 +1801,9 @@
 
     let currentDomain = "acme-cloud.io";
     let currentData = DATASETS["acme-cloud.io"];
-    let isProLicensed = true;
 
     // Initialize application on load
     window.addEventListener("DOMContentLoaded", () => {
-      checkLicense();
       renderAll();
       initMcpCodeSnippet();
       updateMcpSimParams("recon_subdomains");
@@ -2567,10 +2565,6 @@ ${d.leads.map(l => `| ${l.name} | ${l.title} | \`${l.email}\` | ${l.phone || 'N/
       const text = currentData.subdomains.map(s => s.fqdn).join("\n");
       copyText(text);
       showToast(`Copied ${currentData.subdomains.length} subdomains to clipboard`);
-    }
-
-    function checkLicense() {
-      isProLicensed = true;
     }
 
     function toggleTheme() {
