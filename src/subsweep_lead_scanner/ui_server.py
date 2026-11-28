@@ -38,6 +38,72 @@ from .mcp_server import (
 
 START_TIME = time.time()
 
+_TRUSTED_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+# Max JSON request body: 1 MiB. Anything larger is a 413, never read fully.
+_MAX_JSON_BODY = 1_048_576
+
+
+class _BadInput(ValueError):
+    """Malformed user input that must surface as HTTP 400 (never 500)."""
+
+
+def _is_trusted_host(value) -> bool:
+    """True only for loopback Host headers (DNS-rebinding guard)."""
+    if not value:
+        return False
+    host = str(value).split("@")[-1].split(",")[0].strip()
+    if host.startswith("["):
+        return host[1:].split("]")[0].lower() in _TRUSTED_HOSTS
+    try:
+        import ipaddress as _ip
+        candidate = host.split(":")[0] if host.count(":") == 1 and "." in host else host
+        if _ip.ip_address(candidate).is_loopback:
+            return True
+    except ValueError:
+        pass
+    return host.split(":")[0].strip().lower() in _TRUSTED_HOSTS
+
+
+def _safe_rel(raw: str) -> str:
+    """Request path -> safe relative path inside a static dir; '' (index) if it
+    tries to climb out with '..' or is absolute."""
+    from urllib.parse import unquote
+    rel = unquote(str(raw or "")).replace("\\", "/").lstrip("/")
+    parts = [p for p in rel.split("/") if p not in ("", ".")]
+    if any(p == ".." for p in parts) or ":" in (parts[0] if parts else ""):
+        return ""
+    return "/".join(parts)
+
+
+def _clamp_timeout(value: Any, default: float = 5.0) -> float:
+    try:
+        t = float(value)
+    except (TypeError, ValueError):
+        raise _BadInput("field 'timeout' must be numeric")
+    if t != t or t == float("inf") or t == float("-inf"):
+        raise _BadInput("field 'timeout' must be numeric")
+    return max(0.5, min(30.0, t))
+
+
+def _clamp_ports(ports: Any) -> Any:
+    """Truncate/validate a user-supplied port list (max 64, 1..65535)."""
+    if ports is None:
+        return None
+    if isinstance(ports, str):
+        return ports
+    if isinstance(ports, list):
+        clean = []
+        for p in ports[:64]:
+            try:
+                n = int(p)
+            except (TypeError, ValueError):
+                continue
+            if 1 <= n <= 65535:
+                clean.append(n)
+        return clean
+    return None
+
 # Embedded Material 3 Recon Studio Web Application
 EMBEDDED_STUDIO_HTML = r"""<!DOCTYPE html>
 <html lang="en">
@@ -565,6 +631,20 @@ EMBEDDED_STUDIO_HTML = r"""<!DOCTYPE html>
   <script>
     let currentAuditData = null;
 
+    // XSS guard: scan results come from untrusted domains/HTML — every
+    // data interpolation into innerHTML must go through esc(); URLs through
+    // safeUrl() (http/https only).
+    function esc(v) {
+      if (v === null || v === undefined) return '';
+      return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+    function safeUrl(u) {
+      try {
+        const p = new URL(String(u), window.location.origin);
+        if (p.protocol === 'http:' || p.protocol === 'https:') return p.href;
+      } catch (e) {}
+      return '#';
+    }
     function showTab(name) {
       document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
       document.querySelectorAll('.tab-btn').forEach(el => el.classList.remove('active'));
@@ -615,21 +695,21 @@ EMBEDDED_STUDIO_HTML = r"""<!DOCTYPE html>
       const emailsContainer = document.getElementById('res-emails');
       emailsContainer.innerHTML = '';
       (data.leads.emails || []).forEach(e => {
-        emailsContainer.innerHTML += `<span class="badge badge-success">✉ ${e}</span>`;
+        emailsContainer.innerHTML += `<span class="badge badge-success">✉ ${esc(e)}</span>`;
       });
       if (!data.leads.emails?.length) emailsContainer.innerHTML = '<span style="color:var(--text-dim);font-size:0.8rem;">No emails detected</span>';
 
       const phonesContainer = document.getElementById('res-phones');
       phonesContainer.innerHTML = '';
       (data.leads.phones || []).forEach(p => {
-        phonesContainer.innerHTML += `<span class="badge badge-warning">📞 ${p}</span>`;
+        phonesContainer.innerHTML += `<span class="badge badge-warning">📞 ${esc(p)}</span>`;
       });
       if (!data.leads.phones?.length) phonesContainer.innerHTML = '<span style="color:var(--text-dim);font-size:0.8rem;">No phone numbers detected</span>';
 
       const socialsContainer = document.getElementById('res-socials');
       socialsContainer.innerHTML = '';
       for (const [k, v] of Object.entries(data.leads.social_links || {})) {
-        socialsContainer.innerHTML += `<a href="${v[0]}" target="_blank" class="badge badge-primary" style="text-decoration:none;">🔗 ${k}</a>`;
+        socialsContainer.innerHTML += `<a href="${esc(safeUrl(v[0]))}" target="_blank" rel="noopener" class="badge badge-primary" style="text-decoration:none;">🔗 ${esc(k)}</a>`;
       }
       if (!Object.keys(data.leads.social_links || {}).length) socialsContainer.innerHTML = '<span style="color:var(--text-dim);font-size:0.8rem;">No social profiles</span>';
 
@@ -637,15 +717,15 @@ EMBEDDED_STUDIO_HTML = r"""<!DOCTYPE html>
       const techChips = document.getElementById('res-tech-chips');
       techChips.innerHTML = '';
       (data.technology.technologies || []).forEach(t => {
-        techChips.innerHTML += `<span class="badge">${t.name}</span>`;
+        techChips.innerHTML += `<span class="badge">${esc(t.name)}</span>`;
       });
       if (data.technology.cms) {
         document.getElementById('res-cms-badge').innerText = data.technology.cms;
       }
 
       document.getElementById('res-infra').innerHTML = `
-        <div style="font-size:0.8rem; color:var(--text-muted);">CDN/Cloud: <b style="color:var(--primary);">${data.technology.cdn || 'Direct'}</b></div>
-        <div style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;">Server: <b style="color:var(--text-main);">${data.technology.server || 'Unknown'}</b></div>
+        <div style="font-size:0.8rem; color:var(--text-muted);">CDN/Cloud: <b style="color:var(--primary);">${esc(data.technology.cdn || 'Direct')}</b></div>
+        <div style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;">Server: <b style="color:var(--text-main);">${esc(data.technology.server || 'Unknown')}</b></div>
       `;
 
       // Security Headers
@@ -653,7 +733,7 @@ EMBEDDED_STUDIO_HTML = r"""<!DOCTYPE html>
       secDiv.innerHTML = '';
       for (const [k, v] of Object.entries(data.technology.security_headers || {})) {
         const isPres = v !== 'Missing' && v !== 'None';
-        secDiv.innerHTML += `<div>${k}: <span style="color:${isPres ? 'var(--success)' : 'var(--text-dim)'};">${v}</span></div>`;
+        secDiv.innerHTML += `<div>${esc(k)}: <span style="color:${isPres ? 'var(--success)' : 'var(--text-dim)'};">${esc(v)}</span></div>`;
       }
 
       // Subdomains Table
@@ -662,10 +742,10 @@ EMBEDDED_STUDIO_HTML = r"""<!DOCTYPE html>
       (data.subdomains.subdomains || []).forEach(s => {
         subTable.innerHTML += `
           <tr>
-            <td style="color:var(--primary); font-weight:600;">${s.subdomain}</td>
-            <td style="color:var(--success);">${s.ip || 'Unresolved'}</td>
-            <td>${s.latency_ms || 0}ms</td>
-            <td><span class="badge">${s.source || 'dns'}</span></td>
+            <td style="color:var(--primary); font-weight:600;">${esc(s.subdomain)}</td>
+            <td style="color:var(--success);">${esc(s.ip || 'Unresolved')}</td>
+            <td>${esc(s.latency_ms || 0)}ms</td>
+            <td><span class="badge">${esc(s.source || 'dns')}</span></td>
           </tr>
         `;
       });
@@ -720,7 +800,7 @@ EMBEDDED_STUDIO_HTML = r"""<!DOCTYPE html>
         body: JSON.stringify({domain})
       });
       const data = await resp.json();
-      document.getElementById('subs-tab-results').innerHTML = `<pre>${JSON.stringify(data, null, 2)}</pre>`;
+      document.getElementById('subs-tab-results').innerHTML = `<pre>${esc(JSON.stringify(data, null, 2))}</pre>`;
     }
 
     async function runTech() {
@@ -732,7 +812,7 @@ EMBEDDED_STUDIO_HTML = r"""<!DOCTYPE html>
         body: JSON.stringify({target})
       });
       const data = await resp.json();
-      document.getElementById('tech-tab-results').innerHTML = `<pre>${JSON.stringify(data, null, 2)}</pre>`;
+      document.getElementById('tech-tab-results').innerHTML = `<pre>${esc(JSON.stringify(data, null, 2))}</pre>`;
     }
 
     async function runLeads() {
@@ -744,7 +824,7 @@ EMBEDDED_STUDIO_HTML = r"""<!DOCTYPE html>
         body: JSON.stringify({target})
       });
       const data = await resp.json();
-      document.getElementById('leads-tab-results').innerHTML = `<pre>${JSON.stringify(data, null, 2)}</pre>`;
+      document.getElementById('leads-tab-results').innerHTML = `<pre>${esc(JSON.stringify(data, null, 2))}</pre>`;
     }
 
     async function runPorts() {
@@ -756,7 +836,7 @@ EMBEDDED_STUDIO_HTML = r"""<!DOCTYPE html>
         body: JSON.stringify({domain})
       });
       const data = await resp.json();
-      document.getElementById('ports-tab-results').innerHTML = `<pre>${JSON.stringify(data, null, 2)}</pre>`;
+      document.getElementById('ports-tab-results').innerHTML = `<pre>${esc(JSON.stringify(data, null, 2))}</pre>`;
     }
   </script>
 </body>
@@ -785,16 +865,57 @@ def _cors_origin(handler) -> str:
 class ReconRequestHandler(BaseHTTPRequestHandler):
     """HTTP Request Handler for REST API and Web UI serving."""
 
+    server_version = "SubSweep"
+
     public_dir: Optional[str] = None
+
+    def end_headers(self):
+        # Hardened on every response. No X-Frame-Options on purpose: it cannot
+        # express an allowlist and SAMEORIGIN would break the first-party
+        # Studio embed on :3000; the CSP frame-ancestors allowlist is the policy.
+        # NOTE: script/style 'unsafe-inline' covers this page's own first-party
+        # app logic (audited: no eval, no remote code, scripts same-origin).
+        # Google Fonts allowlisted for Fira Code / Plus Jakarta Sans.
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "img-src 'self' data:; "
+            "font-src 'self' data: https://fonts.gstatic.com; "
+            "connect-src 'self' http://127.0.0.1:* http://localhost:*; "
+            "frame-ancestors 'self' http://127.0.0.1:3000 http://localhost:3000 http://127.0.0.1:* http://localhost:* https://zoth.nullai.tech; "
+            "base-uri 'self'; "
+            "object-src 'none'",
+        )
+        super().end_headers()
+
+    def _deny_non_loopback_host(self) -> bool:
+        """Reject DNS-rebinding style Host headers with 403. True when denied."""
+        if not _is_trusted_host(self.headers.get("Host", "")):
+            body = b'{"error": "Forbidden: non-loopback Host header"}'
+            self.send_response(403)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return True
+        return False
 
     def _set_cors_headers(self) -> None:
         self.send_header("Access-Control-Allow-Origin", _cors_origin(self))
+        self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
 
     def do_OPTIONS(self) -> None:
+        if self._deny_non_loopback_host():
+            return
         self.send_response(204)
         self._set_cors_headers()
+        self.send_header("Content-Length", "0")
         self.end_headers()
 
     def _send_json(self, data: Any, status: int = 200) -> None:
@@ -807,16 +928,29 @@ class ReconRequestHandler(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
     def _parse_json_body(self) -> Dict[str, Any]:
+        # Raises _BadInput (a ValueError): oversize -> 413, malformed -> 400.
         try:
-            content_len = int(self.headers.get("Content-Length", 0))
-            if content_len > 0:
-                raw_body = self.rfile.read(content_len).decode("utf-8")
-                return json.loads(raw_body)
-        except Exception:
-            pass
-        return {}
+            content_len = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            content_len = 0
+        if content_len < 0:
+            content_len = 0
+        if content_len > _MAX_JSON_BODY:
+            raise _BadInput("Request body too large (max 1 MiB)")
+        if content_len == 0:
+            return {}
+        try:
+            raw_body = self.rfile.read(content_len).decode("utf-8")
+            body = json.loads(raw_body.strip() or "{}")
+        except (UnicodeDecodeError, ValueError):
+            raise _BadInput("Malformed JSON body")
+        if not isinstance(body, dict):
+            raise _BadInput("JSON body must be an object")
+        return body
 
     def do_GET(self) -> None:
+        if self._deny_non_loopback_host():
+            return
         parsed_url = urllib.parse.urlparse(self.path)
         path = parsed_url.path
         query_params = urllib.parse.parse_qs(parsed_url.query)
@@ -836,22 +970,33 @@ class ReconRequestHandler(BaseHTTPRequestHandler):
             self._send_json(config)
             return
 
-        # 3. Static UI Serving
+        # 3. Static UI Serving (traversal-safe: _safe_rel drops '..'/
+        # absolute/drive segments, resolve() enforces containment; no
+        # directory listings ever).
         if self.public_dir and os.path.exists(self.public_dir):
-            rel_path = path.lstrip("/") or "index.html"
-            target_file = os.path.join(self.public_dir, rel_path)
-            if os.path.exists(target_file) and os.path.isfile(target_file):
-                mime, _ = mimetypes.guess_type(target_file)
-                mime = mime or "application/octet-stream"
-                with open(target_file, "rb") as f:
-                    content = f.read()
-                self.send_response(200)
-                self._set_cors_headers()
-                self.send_header("Content-Type", mime)
-                self.send_header("Content-Length", str(len(content)))
-                self.end_headers()
-                self.wfile.write(content)
-                return
+            rel_path = _safe_rel(path) or "index.html"
+            if rel_path:
+                try:
+                    base = os.path.realpath(self.public_dir)
+                    target_file = os.path.realpath(os.path.join(base, rel_path))
+                except (OSError, RuntimeError):
+                    target_file = ""
+                if (
+                    target_file
+                    and target_file.startswith(base + os.sep)
+                    and os.path.isfile(target_file)
+                ):
+                    mime, _ = mimetypes.guess_type(target_file)
+                    mime = mime or "application/octet-stream"
+                    with open(target_file, "rb") as f:
+                        content = f.read()
+                    self.send_response(200)
+                    self._set_cors_headers()
+                    self.send_header("Content-Type", mime)
+                    self.send_header("Content-Length", str(len(content)))
+                    self.end_headers()
+                    self.wfile.write(content)
+                    return
 
         # Fallback to Embedded Material 3 Recon Studio HTML
         if path in ("/", "/index.html", ""):
@@ -871,21 +1016,36 @@ class ReconRequestHandler(BaseHTTPRequestHandler):
         self.wfile.write(b"Not Found")
 
     def do_POST(self) -> None:
-
+        if self._deny_non_loopback_host():
+            return
         if not _is_local_origin(self.headers.get("Origin")):
-
-            self.send_error(403, "Cross-origin request blocked")
-
+            body = b'{"error": "cross-origin request blocked"}'
+            self.send_response(403)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
             return
         parsed_url = urllib.parse.urlparse(self.path)
         path = parsed_url.path
-        body = self._parse_json_body()
+        try:
+            body = self._parse_json_body()
+        except _BadInput as e:
+            self._send_json({"error": str(e)}, status=413 if "too large" in str(e) else 400)
+            return
 
+        try:
+            self._dispatch_post(path, body)
+        except _BadInput as e:
+            self._send_json({"error": str(e)}, status=400)
+
+    def _dispatch_post(self, path: str, body: Dict[str, Any]) -> None:
+        """Route POST actions. Raises _BadInput on malformed user input."""
         if path == "/api/scan":
             domain = body.get("domain", "")
-            ports = body.get("ports")
+            ports = _clamp_ports(body.get("ports"))
             passive_only = bool(body.get("passive_only", False))
-            timeout = float(body.get("timeout", 5.0))
+            timeout = _clamp_timeout(body.get("timeout", 5.0))
             res = full_audit(domain, ports=ports, passive_only=passive_only, timeout=timeout)
             self._send_json(res)
 
@@ -893,27 +1053,27 @@ class ReconRequestHandler(BaseHTTPRequestHandler):
             domain = body.get("domain", "")
             wordlist = body.get("wordlist")
             passive_only = bool(body.get("passive_only", False))
-            timeout = float(body.get("timeout", 3.0))
+            timeout = _clamp_timeout(body.get("timeout", 3.0))
             res = enumerate_subdomains(domain, wordlist=wordlist, passive_only=passive_only, timeout=timeout)
             self._send_json(res)
 
         elif path == "/api/tech":
             target = body.get("target", "")
-            timeout = float(body.get("timeout", 5.0))
+            timeout = _clamp_timeout(body.get("timeout", 5.0))
             res = fingerprint_tech(target, timeout=timeout)
             self._send_json(res)
 
         elif path == "/api/leads":
             target = body.get("target", "")
             html_content = body.get("html") or body.get("html_content")
-            timeout = float(body.get("timeout", 5.0))
+            timeout = _clamp_timeout(body.get("timeout", 5.0))
             res = extract_leads(target, html_content=html_content, timeout=timeout)
             self._send_json(res)
 
         elif path == "/api/ports":
             domain = body.get("domain", body.get("host", ""))
-            ports = body.get("ports")
-            timeout = float(body.get("timeout", 1.5))
+            ports = _clamp_ports(body.get("ports"))
+            timeout = _clamp_timeout(body.get("timeout", 1.5))
             res = probe_ports(domain, ports=ports, timeout=timeout)
             self._send_json(res)
 
@@ -922,7 +1082,7 @@ class ReconRequestHandler(BaseHTTPRequestHandler):
             domain = body.get("domain", "")
             robots_content = body.get("robots_content")
             security_txt_content = body.get("security_txt_content")
-            timeout = float(body.get("timeout", 4.0))
+            timeout = _clamp_timeout(body.get("timeout", 4.0))
             res = audit_policy_endpoints(
                 domain_or_url=domain,
                 timeout=timeout,
@@ -934,7 +1094,7 @@ class ReconRequestHandler(BaseHTTPRequestHandler):
         elif path == "/api/email":
             from .email_security_auditor import EmailSecurityAuditor
             domain = body.get("domain", "")
-            timeout = float(body.get("timeout", 5.0))
+            timeout = _clamp_timeout(body.get("timeout", 5.0))
             auditor = EmailSecurityAuditor(timeout=timeout)
             report = auditor.audit_domain(domain)
             self._send_json(report.to_dict())
@@ -944,7 +1104,7 @@ class ReconRequestHandler(BaseHTTPRequestHandler):
             domain = body.get("domain", "")
             records = body.get("records") or body.get("subdomains") or []
             verify_http = bool(body.get("verify_http", False))
-            timeout = float(body.get("timeout", 4.0))
+            timeout = _clamp_timeout(body.get("timeout", 4.0))
             detector = SubdomainTakeoverDetector(http_timeout=timeout)
             if not records and domain:
                 discovery = enumerate_subdomains(domain, passive_only=True, timeout=timeout)

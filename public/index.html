@@ -1656,6 +1656,24 @@
   <div id="toastNotification" class="toast">Action completed successfully</div>
 
   <script>
+    /* XSS guard: live scan results come from untrusted domains/HTML.
+       Every data interpolation into innerHTML uses esc(); URLs use
+       safeUrl() (http/https only); numbers use num(). */
+    function esc(v) {
+      if (v === null || v === undefined) return '';
+      return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+    function safeUrl(u) {
+      try {
+        const p = new URL(String(u), window.location.origin);
+        if (p.protocol === 'http:' || p.protocol === 'https:') return p.href;
+      } catch (e) {}
+      return '#';
+    }
+    function num(v, fallback) {
+      const n = Number(v);
+      return Number.isFinite(n) ? n : fallback;
+    }
     /* Preloaded Enterprise Datasets */
     const DATASETS = {
       "acme-cloud.io": {
@@ -1833,7 +1851,7 @@
       renderPortsGrid(currentData.ports);
       renderExecutiveReport();
       document.getElementById("targetDomainInput").value = currentData.domain;
-      document.getElementById("targetDomainDisplay").innerHTML = `Target: <strong>${currentData.domain}</strong>`;
+      document.getElementById("targetDomainDisplay").innerHTML = `Target: <strong>${esc(currentData.domain)}</strong>`;
       document.getElementById("treeRootDomainLabel").textContent = currentData.domain;
     }
 
@@ -1893,39 +1911,40 @@
       subdomains.forEach(item => {
         const tr = document.createElement("tr");
 
-        let statusBadge = `<span class="chip chip-green">${item.status} OK</span>`;
-        if (item.status === 301 || item.status === 302) {
-          statusBadge = `<span class="chip chip-blue">${item.status} Redirect</span>`;
-        } else if (item.status === 403 || item.status === 401) {
-          statusBadge = `<span class="chip chip-yellow">${item.status} Auth/Denied</span>`;
-        } else if (item.status >= 500) {
-          statusBadge = `<span class="chip chip-red">${item.status} Error</span>`;
+        const st = num(item.status, 0);
+        let statusBadge = `<span class="chip chip-green">${esc(st)} OK</span>`;
+        if (st === 301 || st === 302) {
+          statusBadge = `<span class="chip chip-blue">${esc(st)} Redirect</span>`;
+        } else if (st === 403 || st === 401) {
+          statusBadge = `<span class="chip chip-yellow">${esc(st)} Auth/Denied</span>`;
+        } else if (st >= 500) {
+          statusBadge = `<span class="chip chip-red">${esc(st)} Error</span>`;
         }
 
         tr.innerHTML = `
           <td>
-            <div style="font-weight: 600; font-family: var(--font-family-mono); font-size: 13px;">${item.fqdn}</div>
+            <div style="font-weight: 600; font-family: var(--font-family-mono); font-size: 13px;">${esc(item.fqdn)}</div>
           </td>
           <td>
             <div style="font-family: var(--font-family-mono); font-size: 12px; color: var(--md-sys-color-on-surface-variant);">
-              ${item.ip}
-              <span class="chip chip-outline" style="font-size: 11px; margin-left: 4px;">${item.cdn || "Direct IP"}</span>
+              ${esc(item.ip)}
+              <span class="chip chip-outline" style="font-size: 11px; margin-left: 4px;">${esc(item.cdn) || "Direct IP"}</span>
             </div>
           </td>
           <td>${statusBadge}</td>
           <td>
             <div style="font-size: 12px; font-weight: 500;">
-              ${item.latency}
+              ${esc(item.latency)}
             </div>
           </td>
           <td>
-            <span class="chip chip-green" style="font-size: 11.5px;">★ ${item.tls}</span>
+            <span class="chip chip-green" style="font-size: 11.5px;">★ ${esc(item.tls)}</span>
           </td>
           <td>
-            <span style="font-size: 12.5px; color: var(--md-sys-color-on-surface);">${item.role}</span>
+            <span style="font-size: 12.5px; color: var(--md-sys-color-on-surface);">${esc(item.role)}</span>
           </td>
           <td>
-            <button class="btn-action-sm" style="padding: 3px 8px; font-size: 11px;" onclick="copyText('${item.fqdn}')">Copy</button>
+            <button class="btn-action-sm" style="padding: 3px 8px; font-size: 11px;" data-fqdn="${esc(item.fqdn)}" onclick="copyText(this.dataset.fqdn)">Copy</button>
           </td>
         `;
         tbody.appendChild(tr);
@@ -1952,19 +1971,21 @@
         box.className = "tree-group-box";
         box.innerHTML = `
           <div class="tree-group-title">
-            <span>${groupName}</span>
-            <span class="chip chip-outline" style="font-size: 11px;">${items.length} nodes</span>
+            <span>${esc(groupName)}</span>
+            <span class="chip chip-outline" style="font-size: 11px;">${num(items.length, 0)} nodes</span>
           </div>
           <div class="tree-group-leaves">
-            ${items.map(leaf => `
+            ${items.map(leaf => {
+              const ls = num(leaf.status, 0);
+              return `
               <div class="tree-leaf-item">
                 <div>
-                  <div style="font-weight: 600; font-family: var(--font-family-mono); font-size: 12.5px;">${leaf.fqdn}</div>
-                  <div style="font-size: 11px; color: var(--md-sys-color-on-surface-variant);">${leaf.role} • ${leaf.ip}</div>
+                  <div style="font-weight: 600; font-family: var(--font-family-mono); font-size: 12.5px;">${esc(leaf.fqdn)}</div>
+                  <div style="font-size: 11px; color: var(--md-sys-color-on-surface-variant);">${esc(leaf.role)} • ${esc(leaf.ip)}</div>
                 </div>
-                <span class="chip ${leaf.status === 200 ? 'chip-green' : (leaf.status === 403 ? 'chip-yellow' : 'chip-blue')}" style="font-size: 11px;">${leaf.status}</span>
+                <span class="chip ${ls === 200 ? 'chip-green' : (ls === 403 ? 'chip-yellow' : 'chip-blue')}" style="font-size: 11px;">${esc(ls)}</span>
               </div>
-            `).join("")}
+            `}).join("")}
           </div>
         `;
         container.appendChild(box);
@@ -1978,54 +1999,55 @@
 
       leads.forEach(lead => {
         const tr = document.createElement("tr");
+        const lscore = num(lead.score, 0);
 
-        let tierChip = `<span class="chip chip-purple">${lead.tier || "Platinum"}</span>`;
-        if (lead.score < 80) tierChip = `<span class="chip chip-blue">${lead.tier || "Silver"}</span>`;
-        if (lead.score >= 80 && lead.score < 90) tierChip = `<span class="chip chip-green">${lead.tier || "Gold"}</span>`;
+        let tierChip = `<span class="chip chip-purple">${esc(lead.tier) || "Platinum"}</span>`;
+        if (lscore < 80) tierChip = `<span class="chip chip-blue">${esc(lead.tier) || "Silver"}</span>`;
+        if (lscore >= 80 && lscore < 90) tierChip = `<span class="chip chip-green">${esc(lead.tier) || "Gold"}</span>`;
 
         tr.innerHTML = `
           <td>
             <div style="display: flex; align-items: center; gap: 10px;">
               <div style="width: 34px; height: 34px; border-radius: 50%; background: var(--google-blue-container); color: var(--google-blue); display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px;">
-                ${lead.name.split(" ").map(n=>n[0]).join("").slice(0,2)}
+                ${esc(String(lead.name || "?").split(" ").map(n=>n[0]).join("").slice(0,2))}
               </div>
               <div>
-                <div style="font-weight: 600; color: var(--md-sys-color-on-surface);">${lead.name}</div>
-                <div style="font-size: 12px; color: var(--md-sys-color-on-surface-variant);">${lead.title}</div>
+                <div style="font-weight: 600; color: var(--md-sys-color-on-surface);">${esc(lead.name)}</div>
+                <div style="font-size: 12px; color: var(--md-sys-color-on-surface-variant);">${esc(lead.title)}</div>
               </div>
             </div>
           </td>
           <td>
             <div style="font-family: var(--font-family-mono); font-size: 12.5px; font-weight: 500; color: var(--google-blue);">
-              ${lead.email}
+              ${esc(lead.email)}
             </div>
             <div style="font-size: 11px; color: var(--google-green);">
-              ● MX Verified (${lead.conf || '95%'} Confidence)
+              ● MX Verified (${esc(lead.conf) || '95%'} Confidence)
             </div>
           </td>
           <td>
             <div style="font-size: 12.5px; font-family: var(--font-family-mono); color: var(--md-sys-color-on-surface);">
-              ${lead.phone || '<span style="color: #9aa0a6;">Not Published</span>'}
+              ${lead.phone ? esc(lead.phone) : '<span style="color: #9aa0a6;">Not Published</span>'}
             </div>
           </td>
           <td>
             <div style="display: flex; gap: 6px;">
-              ${lead.linkedin ? `<a href="https://${lead.linkedin}" target="_blank" class="chip chip-outline" style="text-decoration: none; color: #0a66c2; font-size: 11px;">LinkedIn</a>` : ''}
-              ${lead.twitter ? `<span class="chip chip-outline" style="font-size: 11px; color: #1da1f2;">${lead.twitter}</span>` : ''}
-              ${lead.github ? `<span class="chip chip-outline" style="font-size: 11px;">GH: ${lead.github}</span>` : ''}
+              ${lead.linkedin ? `<a href="${esc(safeUrl('https://' + lead.linkedin))}" target="_blank" rel="noopener" class="chip chip-outline" style="text-decoration: none; color: #0a66c2; font-size: 11px;">LinkedIn</a>` : ''}
+              ${lead.twitter ? `<span class="chip chip-outline" style="font-size: 11px; color: #1da1f2;">${esc(lead.twitter)}</span>` : ''}
+              ${lead.github ? `<span class="chip chip-outline" style="font-size: 11px;">GH: ${esc(lead.github)}</span>` : ''}
             </div>
           </td>
           <td>
-            <div style="font-size: 12px; color: var(--md-sys-color-on-surface-variant);">${lead.location || 'HQ'}</div>
+            <div style="font-size: 12px; color: var(--md-sys-color-on-surface-variant);">${esc(lead.location) || 'HQ'}</div>
           </td>
           <td>
             <div style="display: flex; align-items: center; gap: 8px;">
-              <span style="font-weight: 700; font-size: 14px;">${lead.score}</span>
+              <span style="font-weight: 700; font-size: 14px;">${esc(lscore)}</span>
               ${tierChip}
             </div>
           </td>
           <td>
-            <span class="chip chip-outline" style="font-size: 11px;">${lead.status || "Ready"}</span>
+            <span class="chip chip-outline" style="font-size: 11px;">${esc(lead.status) || "Ready"}</span>
           </td>
         `;
         tbody.appendChild(tr);
@@ -2040,27 +2062,28 @@
       techList.forEach(t => {
         const card = document.createElement("div");
         card.className = "tech-card";
+        const conf = Math.max(0, Math.min(100, num(t.confidence, 0)));
         card.innerHTML = `
           <div class="tech-card-header">
             <div class="tech-name">
               <span>⚡</span>
-              <span>${t.name}</span>
+              <span>${esc(t.name)}</span>
             </div>
-            <span class="chip chip-blue" style="font-size: 11px;">${t.category}</span>
+            <span class="chip chip-blue" style="font-size: 11px;">${esc(t.category)}</span>
           </div>
           <div style="font-size: 12.5px; color: var(--md-sys-color-on-surface-variant);">
-            Version: <strong>${t.version || 'Latest'}</strong>
+            Version: <strong>${esc(t.version) || 'Latest'}</strong>
           </div>
           <div style="font-size: 12px; color: #3c4043; background: var(--md-sys-color-surface-container-low); padding: 6px 10px; border-radius: var(--md-shape-corner-xs); font-family: var(--font-family-mono);">
-            ${t.evidence}
+            ${esc(t.evidence)}
           </div>
           <div>
             <div style="display: flex; justify-content: space-between; font-size: 11px; color: var(--md-sys-color-on-surface-variant); margin-top: 4px;">
               <span>Detection Confidence</span>
-              <strong>${t.confidence}%</strong>
+              <strong>${esc(conf)}%</strong>
             </div>
             <div class="confidence-meter-bar">
-              <div class="confidence-meter-fill" style="width: ${t.confidence}%;"></div>
+              <div class="confidence-meter-fill" style="width: ${esc(conf)}%;"></div>
             </div>
           </div>
         `;
@@ -2083,15 +2106,15 @@
 
         box.innerHTML = `
           <div class="port-number">
-            <span>Port ${p.port}</span>
-            <span style="font-size: 12px; font-weight: 500; color: var(--md-sys-color-on-surface-variant);">${p.proto}</span>
+            <span>Port ${esc(num(p.port, 0))}</span>
+            <span style="font-size: 12px; font-weight: 500; color: var(--md-sys-color-on-surface-variant);">${esc(p.proto)}</span>
           </div>
-          <div style="font-weight: 600; font-size: 14px; color: var(--google-blue);">${p.service}</div>
-          <div style="font-size: 12px; font-family: var(--font-family-mono); background: var(--md-sys-color-surface-container-low); padding: 6px; border-radius: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${p.banner}">
-            ${p.banner}
+          <div style="font-weight: 600; font-size: 14px; color: var(--google-blue);">${esc(p.service)}</div>
+          <div style="font-size: 12px; font-family: var(--font-family-mono); background: var(--md-sys-color-surface-container-low); padding: 6px; border-radius: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${esc(p.banner)}">
+            ${esc(p.banner)}
           </div>
           <div style="font-size: 11px; color: var(--md-sys-color-on-surface-variant);">
-            TLS: <strong>${p.tls || 'None'}</strong>
+            TLS: <strong>${esc(p.tls) || 'None'}</strong>
           </div>
           <div style="margin-top: auto; padding-top: 8px;">
             ${riskChip}
@@ -2111,7 +2134,7 @@
           <div>
             <h1 class="report-h1">Executive Reconnaissance & Intelligence Brief</h1>
             <div class="report-meta">
-              Target Entity: <strong>${d.companyName} (${d.domain})</strong> | Industry: ${d.industry}
+              Target Entity: <strong>${esc(d.companyName)} (${esc(d.domain)})</strong> | Industry: ${esc(d.industry)}
             </div>
             <div class="report-meta">
               Scan Generated: ${new Date().toUTCString()} | SubSweep Security Suite v2.4.0
@@ -2136,14 +2159,14 @@
           <div class="card" style="padding: 16px;">
             <h4 style="font-size: 14px; font-weight: 600; margin-bottom: 8px; color: var(--google-blue);">Primary Technology Infrastructure</h4>
             <ul style="font-size: 13px; color: var(--md-sys-color-on-surface-variant); padding-left: 18px; line-height: 1.6;">
-              ${d.technologies.slice(0, 5).map(t => `<li><strong>${t.name}</strong> (${t.category}) - ${t.evidence}</li>`).join("")}
+              ${d.technologies.slice(0, 5).map(t => `<li><strong>${esc(t.name)}</strong> (${esc(t.category)}) - ${esc(t.evidence)}</li>`).join("")}
             </ul>
           </div>
 
           <div class="card" style="padding: 16px;">
             <h4 style="font-size: 14px; font-weight: 600; margin-bottom: 8px; color: var(--google-yellow-dark);">Perimeter Exposure & Risk Findings</h4>
             <ul style="font-size: 13px; color: var(--md-sys-color-on-surface-variant); padding-left: 18px; line-height: 1.6;">
-              ${d.ports.map(p => `<li>Port <strong>${p.port}/${p.proto}</strong> (${p.service}) - Exposure: <span class="chip ${p.risk==='High'?'chip-red':'chip-green'}" style="font-size:10px;">${p.risk}</span></li>`).join("")}
+              ${d.ports.map(p => `<li>Port <strong>${esc(num(p.port, 0))}/${esc(p.proto)}</strong> (${esc(p.service)}) - Exposure: <span class="chip ${p.risk==='High'?'chip-red':'chip-green'}" style="font-size:10px;">${esc(p.risk)}</span></li>`).join("")}
             </ul>
           </div>
         </div>
@@ -2164,11 +2187,11 @@
               <tbody>
                 ${d.leads.slice(0, 5).map(l => `
                   <tr>
-                    <td style="font-weight: 600;">${l.name}</td>
-                    <td>${l.title}</td>
-                    <td style="font-family: var(--font-family-mono); color: var(--google-blue);">${l.email}</td>
-                    <td>${l.phone || 'N/A'}</td>
-                    <td><span class="chip chip-purple">${l.score}/100</span></td>
+                    <td style="font-weight: 600;">${esc(l.name)}</td>
+                    <td>${esc(l.title)}</td>
+                    <td style="font-family: var(--font-family-mono); color: var(--google-blue);">${esc(l.email)}</td>
+                    <td>${l.phone ? esc(l.phone) : 'N/A'}</td>
+                    <td><span class="chip chip-purple">${esc(num(l.score, 0))}/100</span></td>
                   </tr>
                 `).join("")}
               </tbody>
@@ -2487,22 +2510,28 @@
     }
 
     /* CSV / JSON / Markdown Exporters */
+    /* CSV formula-injection guard: neutralize =, +, -, @, tab/CR leaders. */
+    function csvCell(v) {
+      let s = String(v === null || v === undefined ? '' : v);
+      if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+      return '"' + s.replace(/"/g, '""') + '"';
+    }
     function exportLeadsCSV() {
       const leads = currentData.leads;
       const headers = ["Name", "Title", "Email", "Confidence", "Phone", "LinkedIn", "Twitter", "GitHub", "Location", "Score", "Tier", "Status"];
       const rows = leads.map(l => [
-        `"${l.name}"`,
-        `"${l.title}"`,
-        `"${l.email}"`,
-        `"${l.conf || '95%'}"`,
-        `"${l.phone || ''}"`,
-        `"${l.linkedin || ''}"`,
-        `"${l.twitter || ''}"`,
-        `"${l.github || ''}"`,
-        `"${l.location || ''}"`,
-        l.score,
-        `"${l.tier || 'Platinum'}"`,
-        `"${l.status || 'Ready'}"`
+        csvCell(l.name),
+        csvCell(l.title),
+        csvCell(l.email),
+        csvCell(l.conf || '95%'),
+        csvCell(l.phone || ''),
+        csvCell(l.linkedin || ''),
+        csvCell(l.twitter || ''),
+        csvCell(l.github || ''),
+        csvCell(l.location || ''),
+        num(l.score, 0),
+        csvCell(l.tier || 'Platinum'),
+        csvCell(l.status || 'Ready')
       ]);
 
       const csvContent = [headers.join(","), ...rows.map(r => r.join(","))].join("\n");
@@ -2527,45 +2556,53 @@
       showToast(`Exported full intelligence bundle for ${currentData.domain}`);
     }
 
+    /* Markdown-export guard: neutralize links/images/code/table breaks in
+       untrusted scan data before it lands in a shared .md file. */
+    function mdEsc(v) {
+      return String(v === null || v === undefined ? '' : v)
+        .replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\*/g, '\\*')
+        .replace(/_/g, '\\_').replace(/\[/g, '\\[').replace(/\]/g, '\\]')
+        .replace(/\|/g, '\\|').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
     function downloadMarkdownReport() {
       const d = currentData;
-      const md = `# SubSweep Executive Reconnaissance Report: ${d.companyName} (${d.domain})
+      const md = `# SubSweep Executive Reconnaissance Report: ${mdEsc(d.companyName)} (${mdEsc(d.domain)})
 
 Generated: ${new Date().toUTCString()}  
-Composite Recon Score: **${d.overallScore}/100 (${d.overallGrade})**  
-Target Industry: ${d.industry}  
+Composite Recon Score: **${num(d.overallScore, 0)}/100 (${mdEsc(d.overallGrade)})**  
+Target Industry: ${mdEsc(d.industry)}  
 
 ---
 
 ## 1. Executive Summary
-During reconnaissance of **${d.domain}**, SubSweep enumerated:
-- **${d.subdomains.length} Subdomains**
-- **${d.ports.length} Open Network Ports**
-- **${d.technologies.length} Identified Technologies**
-- **${d.leads.length} Verified Decision Maker Leads**
+During reconnaissance of **${mdEsc(d.domain)}**, SubSweep enumerated:
+- **${num(d.subdomains.length, 0)} Subdomains**
+- **${num(d.ports.length, 0)} Open Network Ports**
+- **${num(d.technologies.length, 0)} Identified Technologies**
+- **${num(d.leads.length, 0)} Verified Decision Maker Leads**
 
 ## 2. Discovered Subdomains
 | Subdomain | IP Address | HTTP Status | Role | TLS Status |
 |---|---|---|---|---|
-${d.subdomains.map(s => `| \`${s.fqdn}\` | ${s.ip} | ${s.status} | ${s.role} | ${s.tls} |`).join("\n")}
+${d.subdomains.map(s => `| \`${mdEsc(s.fqdn)}\` | ${mdEsc(s.ip)} | ${mdEsc(s.status)} | ${mdEsc(s.role)} | ${mdEsc(s.tls)} |`).join("\n")}
 
 ## 3. Technology Stack Fingerprint
-${d.technologies.map(t => `- **${t.name}** (\`${t.category}\`): ${t.evidence} (Confidence: ${t.confidence}%)`).join("\n")}
+${d.technologies.map(t => `- **${mdEsc(t.name)}** (\`${mdEsc(t.category)}\`): ${mdEsc(t.evidence)} (Confidence: ${mdEsc(t.confidence)}%)`).join("\n")}
 
 ## 4. Exposed Network Ports
 | Port | Protocol | Service | Banner | Exposure Risk |
 |---|---|---|---|---|
-${d.ports.map(p => `| ${p.port} | ${p.proto} | ${p.service} | ${p.banner} | **${p.risk}** |`).join("\n")}
+${d.ports.map(p => `| ${mdEsc(p.port)} | ${mdEsc(p.proto)} | ${mdEsc(p.service)} | ${mdEsc(p.banner)} | **${mdEsc(p.risk)}** |`).join("\n")}
 
 ## 5. Verified Executive & B2B Leads
 | Name | Title | Email | Phone | Score |
 |---|---|---|---|---|
-${d.leads.map(l => `| ${l.name} | ${l.title} | \`${l.email}\` | ${l.phone || 'N/A'} | **${l.score}/100** |`).join("\n")}
+${d.leads.map(l => `| ${mdEsc(l.name)} | ${mdEsc(l.title)} | \`${mdEsc(l.email)}\` | ${l.phone ? mdEsc(l.phone) : 'N/A'} | **${mdEsc(l.score)}/100** |`).join("\n")}
 
 ---
 *Report generated by SubSweep OSINT Recon Studio.*
 `;
-      downloadFile(md, `${d.domain}-executive-report.md`, "text/markdown");
+      downloadFile(md, `${String(d.domain || 'report').replace(/[^A-Za-z0-9._-]+/g, '_')}-executive-report.md`, "text/markdown");
       showToast("Downloaded Markdown Recon Report");
     }
 
