@@ -1235,7 +1235,7 @@
         </div>
         <div class="brand-title">
           SubSweep
-          <span class="badge-version">v2.5.0</span>
+          <span class="badge-version">v2.6.0</span>
         </div>
       </a>
 
@@ -1251,6 +1251,9 @@
             <svg class="svg-icon" style="width: 14px; height: 14px;" viewBox="0 0 24 24">
               <path d="M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z"/>
             </svg>
+          </button>
+          <button type="button" class="btn-scan" id="copyScanLinkBtn" aria-label="Copy shareable scan link" style="margin-left:8px">
+            <span>⧉ Copy scan link</span>
           </button>
         </form>
       </div>
@@ -1835,11 +1838,80 @@
     let currentDomain = "acme-cloud.io";
     let currentData = DATASETS["acme-cloud.io"];
 
+    // Shareable scan links (?target=&preset=). Prefill only — never auto-runs
+    // the recon simulation; the operator reviews, then presses Run Recon.
+    const REPLAY_PRESETS = ['acme-cloud.io', 'stripe-checkout-demo.net', 'cyber-defense-labs.com', 'green-energy-tech.org'];
+    function validReplayTarget(v) {
+      const t = String(v || '').trim().toLowerCase().slice(0, 253);
+      return /^[a-z0-9.\-:[\]]+$/.test(t) ? t : null;
+    }
+    function applyScanFromURL() {
+      if (window.__scanConsumed) return false;
+      window.__scanConsumed = true;
+      let params;
+      try { params = new URLSearchParams(window.location.search || ''); } catch (e) { return false; }
+      if (!params || [...params.keys()].length === 0) return false;
+      let applied = false;
+      const preset = params.get('preset');
+      if (preset && REPLAY_PRESETS.includes(preset)) {
+        const sel = document.getElementById('presetSelect');
+        if (sel) { sel.value = preset; applied = true; }
+      }
+      if (params.has('target')) {
+        const t = validReplayTarget(params.get('target'));
+        if (t) {
+          document.getElementById('targetDomainInput').value = t;
+          applied = true;
+        }
+      }
+      return applied;
+    }
+    function buildScanLink() {
+      const params = new URLSearchParams();
+      const tgt = String(document.getElementById('targetDomainInput').value || '').trim().slice(0, 253);
+      if (tgt) params.set('target', tgt);
+      const sel = document.getElementById('presetSelect');
+      if (sel && sel.value) params.set('preset', String(sel.value).slice(0, 64));
+      return window.location.origin + window.location.pathname + '?' + params.toString();
+    }
+    function copyScanLink(btn) {
+      const link = buildScanLink();
+      const label = btn.querySelector('span');
+      const done = () => {
+        if (!label) return;
+        const orig = label.textContent;
+        label.textContent = '✓ Scan link copied';
+        setTimeout(() => { label.textContent = orig; }, 1600);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(link).then(done).catch(() => fallbackCopyScanLink(link, done));
+      } else {
+        fallbackCopyScanLink(link, done);
+      }
+    }
+    function fallbackCopyScanLink(link, done) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = link;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'absolute';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch (e) { /* clipboard unavailable; link still built */ }
+      if (done) done();
+    }
+
     // Initialize application on load
     window.addEventListener("DOMContentLoaded", () => {
       renderAll();
       initMcpCodeSnippet();
       updateMcpSimParams("recon_subdomains");
+      applyScanFromURL();
+      const cb = document.getElementById('copyScanLinkBtn');
+      if (cb) cb.addEventListener('click', function () { copyScanLink(this); });
     });
 
     function renderAll() {

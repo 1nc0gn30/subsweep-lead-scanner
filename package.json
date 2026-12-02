@@ -1,6 +1,6 @@
 {
   "name": "subsweep-lead-scanner",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "description": "Zero-Dependency OSINT Reconnaissance, Subdomain Enumerator, Port Prober & Business Lead Harvester — Desktop & Web Workstation",
   "main": "electron/main.cjs",
   "homepage": "https://subsweep.nullai.tech",
