@@ -14,7 +14,7 @@
 | Runtime: Python 3.8+, `dependencies = []` (`pyproject.toml`) | Tests: 165 collected (`pytest tests/`) |
 | UI: `127.0.0.1:8090` (`server.py`, `cli.py serve`) | MCP tools: 9 (`mcp_server.py`) |
 
-## 30-Second Quickstart
+## Quickstart
 
 ```bash
 git clone https://github.com/1nc0gn30/subsweep-lead-scanner.git
@@ -77,3 +77,11 @@ public/index.html              # static Recon Studio UI served by ui_server
 ## License
 
 MIT — see [LICENSE](LICENSE). Built by [Neal Frazier Tech](https://github.com/1nc0gn30) (`@1nc0gn30`) for the [NullAI Platform](https://nullai.tech). Source: [1nc0gn30/subsweep-lead-scanner](https://github.com/1nc0gn30/subsweep-lead-scanner).
+
+
+## What It Does
+
+Local-first Google Material 3 workstation & Model Context Protocol (MCP) integration.
+
+### CLI Usage
+See `subsweep --help`.
